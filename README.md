@@ -55,6 +55,15 @@ Then one epoch of LoRA, with the option order reshuffled every time an example i
 
 **Honest read.** The accuracy gain is borderline on 300 questions (26 fixed, 13 broken, McNemar p = 0.053). Science stayed flat at 82%, because fine-tuning taught the model *how* to answer, not new facts. The order-bias fix is the real result.
 
+**Was it the reshuffling? No.** I later trained the same model on the same data with the option order never reshuffled, two seeds each:
+
+| Flips when reordered | Seed 0 | Seed 1 |
+|---|---|---|
+| Reshuffled every time | 7.0% | 8.0% |
+| Never reshuffled | 7.3% | 5.3% |
+
+Both fix it equally well, within noise on 300 questions. The drop comes from fine-tuning itself. Script: `MODE = "control"` in `kaggle/run.py`.
+
 ## One space broke it. Accuracy did not notice.
 
 Every prompt ends in `Answer:`, and the model learned that the next token is ` A` (space and letter, a single token). Add one trailing space to the prompt and re-run:

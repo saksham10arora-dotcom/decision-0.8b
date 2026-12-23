@@ -3,6 +3,7 @@
 MODE = "smoke"  env check + 10 train steps, prints no metrics
 MODE = "base"   score Qwen3.5-0.8B-Base on test
 MODE = "train"  LoRA-train on train, score the tuned model on test
+MODE = "control"  train with and without reshuffling the options, two seeds each, same everything else
 
 Same prompt and readout as decision.py (the MLX version): one forward pass,
 softmax over the option-letter logits only. PyTorch's Qwen3.5 runs DeltaNet chunk by chunk,
@@ -132,7 +133,7 @@ def print_report(report):
         print(f"{name:10}" + "".join(f"{m[c]:>9d}" if isinstance(m[c], int) else f"{m[c]:>9.3f}" for c in cols))
 
 
-def train(decider, recs, val, max_steps=None):
+def train(decider, recs, val, max_steps=None, shuffle=True):
     model, ids = decider.model, decider.ids
     rng = random.Random(CFG["seed"])
     opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=CFG["lr"], weight_decay=0.0)
@@ -143,7 +144,8 @@ def train(decider, recs, val, max_steps=None):
 
     def example_loss(rec, r):
         order = list(range(len(rec["options"])))
-        r.shuffle(order)
+        if shuffle:
+            r.shuffle(order)
         target = torch.tensor(ids[order.index(rec["answer"])], device=decider.dev)
         return torch.nn.functional.cross_entropy(decider.last_logits(rec, order), target)
 
@@ -200,11 +202,28 @@ def main():
         print_report(evaluate(Decider(model, tok, dev), test, "base"))
         return
 
-    model = get_peft_model(model, LoraConfig(
+    lora = LoraConfig(
         r=CFG["rank"], lora_alpha=CFG["alpha"], lora_dropout=0.0,
         target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "in_proj_qkv", "in_proj_z",
                         "in_proj_a", "in_proj_b", "out_proj", "gate_proj", "up_proj", "down_proj"],
-    ))
+    )
+    if MODE == "control":
+        print("base", flush=True)
+        print_report(evaluate(Decider(model, tok, dev), test, "base"))
+        for seed in (0, 1):
+            for shuffle in (True, False):
+                CFG["seed"] = seed
+                torch.manual_seed(seed)
+                tuned = get_peft_model(model, lora)
+                decider = Decider(tuned, tok, dev)
+                train(decider, train_recs, val, shuffle=shuffle)
+                name = f"{'shuffled' if shuffle else 'unshuffled'}_s{seed}"
+                print(name, flush=True)
+                print_report(evaluate(decider, test, name))
+                model = tuned.unload()
+        return
+
+    model = get_peft_model(model, lora)
     model.print_trainable_parameters()
     decider = Decider(model, tok, dev)
 
